@@ -24,21 +24,22 @@ Requires JDK 17+, Android SDK 36.
 
 ## How pairing works (current skeleton)
 
-1. Server admin opens Drivers → driver → **Pair phone** and shows/scans the QR code, or sends
-   the route QR by e-mail (manual token entry is supported in this skeleton; in-app QR
-   scanning via ML Kit is planned).
-2. Enter the server URL + pairing token in the app → the app exchanges it for a long-lived
-   device token (`POST /api/v1/device/pair`) and stores it locally.
+1. Server admin opens Drivers → driver → **Pair phone**, or e-mails/downloads a route QR.
+2. Tap **Scan pairing QR code** (camera permission on first use) and point the camera at the
+   code — the app extracts server URL + token and pairs immediately
+   (`POST /api/v1/device/pair`). Manual entry of server URL + token also works.
 3. The route screen shows today's route with current/next stop, navigation handoff
    (geo intent), stop actions, and the tracking toggle.
-4. Route-import QR tokens (from the server's e-mail flow) can be pasted into
-   “Load route from QR token” for the same effect as scanning.
+4. **Scan route QR code** (or paste the token) loads a route via
+   `POST /api/v1/device/route-import` — e.g. a QR e-mailed to the driver's private
+   phone and scanned with the work phone.
 
 ## Project layout
 
 ```
 app/src/main/java/de/trackri/trackride/
 ├── MainActivity.kt     Pairing + route/stop UI (framework Views, big-button layout)
+├── QrScannerActivity.kt  CameraX + ML Kit QR scanning (bundled model, no Play Services)
 ├── TrackRideApi.kt     Minimal HttpURLConnection client for API v1
 ├── LocationService.kt  Foreground service: filtering, backoff retry, fast first fix
 ├── LocationQueue.kt    SQLite FIFO offline queue (survives restarts, capped)
@@ -66,7 +67,6 @@ Traccar's OsmAnd protocol:
 
 - **Token storage is plain SharedPreferences** — migrate to EncryptedSharedPreferences /
   Keystore-backed storage before production use.
-- **No in-app QR scanning yet** — manual token entry only (ML Kit/CameraX planned).
 - **Release signing is not configured** (debug builds only); minification is off.
 - Background-location behaviour on cheap devices (2 GB RAM, aggressive OEM battery savers)
   is **not yet validated on real hardware**. Deliberate decision: implement the Traccar

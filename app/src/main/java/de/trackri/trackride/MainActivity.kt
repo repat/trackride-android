@@ -1,12 +1,13 @@
 package de.trackri.trackride
 
 import android.Manifest
-import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.result.contract.ActivityResultContracts
 import android.view.View
 import android.widget.Button
 import android.widget.EditText
@@ -14,7 +15,7 @@ import android.widget.TextView
 import android.widget.Toast
 import java.util.concurrent.Executors
 
-class MainActivity : Activity() {
+class MainActivity : ComponentActivity() {
     private lateinit var store: SessionStore
     private lateinit var api: TrackRideApi
     private val executor = Executors.newSingleThreadExecutor()
@@ -33,6 +34,32 @@ class MainActivity : Activity() {
 
     private var currentRoute: RouteInfo? = null
     private var tracking = false
+    private var pendingScanPurpose: String = PURPOSE_PAIR
+
+    private val cameraPermissionLauncher = registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) {
+            launchScanner()
+        } else {
+            showMessage("Camera permission is required to scan QR codes. You can paste the token manually instead.")
+        }
+    }
+
+    private val locationPermissionLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { results ->
+        if (results[Manifest.permission.ACCESS_FINE_LOCATION] == true) {
+            toggleTracking()
+        } else {
+            showMessage("Location permission is required for tracking.")
+        }
+    }
+
+    private val scanLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        if (result.resultCode == RESULT_OK) {
+            val payload = result.data?.getStringExtra(QrScannerActivity.EXTRA_PAYLOAD)
+            if (!payload.isNullOrBlank()) {
+                handleScannedPayload(payload, pendingScanPurpose)
+            }
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -54,6 +81,7 @@ class MainActivity : Activity() {
         trackingButton = findViewById(R.id.trackingButton)
 
         findViewById<Button>(R.id.pairButton).setOnClickListener { pair() }
+        findViewById<Button>(R.id.scanPairButton).setOnClickListener { startScan(PURPOSE_PAIR) }
         findViewById<Button>(R.id.refreshButton).setOnClickListener { refreshRoute() }
         findViewById<Button>(R.id.startRouteButton).setOnClickListener { routeAction(start = true) }
         findViewById<Button>(R.id.endRouteButton).setOnClickListener { routeAction(start = false) }
@@ -63,6 +91,7 @@ class MainActivity : Activity() {
         findViewById<Button>(R.id.skipButton).setOnClickListener { stopAction("skip") }
         findViewById<Button>(R.id.navigateButton).setOnClickListener { openNavigation() }
         findViewById<Button>(R.id.importButton).setOnClickListener { importRoute() }
+        findViewById<Button>(R.id.scanImportButton).setOnClickListener { startScan(PURPOSE_IMPORT) }
         findViewById<Button>(R.id.unpairButton).setOnClickListener { unpair() }
         trackingButton.setOnClickListener { toggleTracking() }
 
@@ -73,6 +102,48 @@ class MainActivity : Activity() {
         updateUi()
         if (store.isPaired) {
             refreshRoute()
+        }
+    }
+
+    private fun startScan(purpose: String) {
+        pendingScanPurpose = purpose
+        if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+            launchScanner()
+        } else {
+            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+        }
+    }
+
+    private fun launchScanner() {
+        scanLauncher.launch(Intent(this, QrScannerActivity::class.java))
+    }
+
+    private fun handleScannedPayload(raw: String, purpose: String) {
+        val trimmed = raw.trim()
+        var serverUrl: String? = null
+        var token = trimmed
+
+        if (trimmed.startsWith("{")) {
+            try {
+                val json = org.json.JSONObject(trimmed)
+                serverUrl = json.optString("server_url").takeIf { it.isNotEmpty() }
+                token = json.optString("token", trimmed)
+            } catch (e: Exception) {
+                // Not JSON — treat the whole payload as the token.
+            }
+        }
+
+        if (purpose == PURPOSE_IMPORT) {
+            importTokenInput.setText(token)
+            importRoute()
+        } else {
+            if (serverUrl != null) {
+                serverUrlInput.setText(serverUrl)
+            }
+            pairTokenInput.setText(token)
+            if (serverUrlInput.text.isNotBlank() && pairTokenInput.text.isNotBlank()) {
+                pair()
+            }
         }
     }
 
@@ -193,19 +264,9 @@ class MainActivity : Activity() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             permissions.add(Manifest.permission.POST_NOTIFICATIONS)
         }
-        requestPermissions(permissions.toTypedArray(), REQUEST_LOCATION)
+        locationPermissionLauncher.launch(permissions.toTypedArray())
     }
 
-    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
-        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == REQUEST_LOCATION) {
-            if (grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
-                toggleTracking()
-            } else {
-                showMessage("Location permission is required for tracking.")
-            }
-        }
-    }
 
     private fun unpair() {
         if (tracking) {
@@ -274,6 +335,7 @@ class MainActivity : Activity() {
     }
 
     companion object {
-        private const val REQUEST_LOCATION = 42
+        private const val PURPOSE_PAIR = "pair"
+        private const val PURPOSE_IMPORT = "import"
     }
 }
