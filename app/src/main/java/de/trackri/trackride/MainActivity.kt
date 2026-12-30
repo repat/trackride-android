@@ -28,6 +28,7 @@ class MainActivity : Activity() {
     private lateinit var currentStopText: TextView
     private lateinit var nextStopText: TextView
     private lateinit var messageText: TextView
+    private lateinit var logText: TextView
     private lateinit var trackingButton: Button
 
     private var currentRoute: RouteInfo? = null
@@ -49,6 +50,7 @@ class MainActivity : Activity() {
         currentStopText = findViewById(R.id.currentStopText)
         nextStopText = findViewById(R.id.nextStopText)
         messageText = findViewById(R.id.messageText)
+        logText = findViewById(R.id.logText)
         trackingButton = findViewById(R.id.trackingButton)
 
         findViewById<Button>(R.id.pairButton).setOnClickListener { pair() }
@@ -155,6 +157,7 @@ class MainActivity : Activity() {
 
     private fun toggleTracking() {
         if (tracking) {
+            store.trackingEnabled = false
             stopService(Intent(this, LocationService::class.java))
             tracking = false
             showMessage("Location tracking stopped.")
@@ -169,6 +172,7 @@ class MainActivity : Activity() {
                 return
             }
             store.activeRouteId = routeId
+            store.trackingEnabled = true
             val intent = Intent(this, LocationService::class.java)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 startForegroundService(intent)
@@ -252,6 +256,10 @@ class MainActivity : Activity() {
         }
         nextStopText.text = route?.nextStop?.let { formatStop("Next", it) } ?: ""
         trackingButton.text = if (tracking) "Stop location tracking" else "Start location tracking"
+
+        val logs = store.recentLogs()
+        logText.text = logs.joinToString("\n")
+        logText.visibility = if (logs.isEmpty()) View.GONE else View.VISIBLE
     }
 
     private fun formatStop(label: String, stop: StopInfo): String =

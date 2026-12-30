@@ -40,9 +40,27 @@ Requires JDK 17+, Android SDK 36.
 app/src/main/java/de/trackri/trackride/
 ├── MainActivity.kt     Pairing + route/stop UI (framework Views, big-button layout)
 ├── TrackRideApi.kt     Minimal HttpURLConnection client for API v1
-├── LocationService.kt  Foreground service: platform location → POST /device/location (offline queue)
-└── SessionStore.kt     Server/token persistence + offline queue storage
+├── LocationService.kt  Foreground service: filtering, backoff retry, fast first fix
+├── LocationQueue.kt    SQLite FIFO offline queue (survives restarts, capped)
+├── BootReceiver.kt     Restarts tracking after reboot/update when it was on
+└── SessionStore.kt     Server/token persistence, tracking toggle, diagnostics log
 ```
+
+## Background-tracking design
+
+The reliability *concepts* here are adapted from the
+[Traccar Client SDK](https://github.com/traccar/traccar-client-sdk) (Apache-2.0) —
+implemented ourselves on platform APIs, keeping TrackRide's own JSON API instead of
+Traccar's OsmAnd protocol:
+
+- SQLite-backed FIFO offline queue (oldest-first, deleted only after server acceptance,
+  capped at 2,000 points)
+- Upload retry with exponential backoff (5 s → 5 min) plus a connectivity callback that
+  flushes the queue immediately when the network returns
+- Acceptance filter: upload on ≥15 m movement, ≥60 s heartbeat, or ≥30° heading change
+  while moving (stationary phones don't burn battery or spam the server)
+- Fast first fix at service start, `START_REDELIVER_INTENT`, boot/update restart when
+  tracking was left on, and an in-app diagnostics log for field support
 
 ## Known limitations (before first field release)
 
@@ -51,9 +69,9 @@ app/src/main/java/de/trackri/trackride/
 - **No in-app QR scanning yet** — manual token entry only (ML Kit/CameraX planned).
 - **Release signing is not configured** (debug builds only); minification is off.
 - Background-location behaviour on cheap devices (2 GB RAM, aggressive OEM battery savers)
-  is **not yet validated on real hardware** — incl. the alternative of evaluating the
-  Traccar Client SDK for location collection, whose licence/API/maintenance must be
-  reviewed first.
+  is **not yet validated on real hardware**. Deliberate decision: implement the Traccar
+  Client SDK's reliability concepts ourselves (see above) rather than depend on the SDK
+  library — revisit if field testing shows OEM killers defeating the foreground service.
 - `usesCleartextTraffic=true` is set for local-development servers (`http://`);
   restrict cleartext to development builds before release.
 
